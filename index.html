@@ -721,13 +721,23 @@ function viewToday(){
 // Searching looks through every lead and ignores the filters, so you can always find a place by name.
 const srchNorm = x => String(x||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/['’‘`]/g,"").replace(/[^a-z0-9@. ]/g," ");
 function leadHay(l){ return srchNorm([l.name,l.city,l.state,STATE_NAMES[l.stateCode],l.stateCode,l.contactName,l.contactText,(l.emails||[]).join(" "),(l.phones||[]).join(" "),l.website,l.fitText,l.agentNote,l.myNotes,l.locationText,l.fitType,l.origin,l.isNew?"new":""].join(" ")); }
+// Typo-tolerant search: "twightlight" finds "Twilight", "fowlr" finds "Fowler".
+const fuzzKey = w => w.replace(/gh/g,"").replace(/ph/g,"f").replace(/ck/g,"k").replace(/(.)\1+/g,"$1");
+function editDist(a,b,max){ if (Math.abs(a.length-b.length)>max) return max+1; let prev=Array.from({length:b.length+1},(_,i)=>i);
+  for (let i=1;i<=a.length;i++){ const cur=[i]; let best=i; for (let j=1;j<=b.length;j++){ cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)); if(cur[j]<best) best=cur[j]; } if (best>max) return max+1; prev=cur; } return prev[b.length]; }
+const fuzzyCache = new WeakMap();
+function fuzzyWords(l){ let w=fuzzyCache.get(l); if(!w){ w=[...new Set(srchNorm([l.name,l.city,l.contactName].join(" ")).split(/[ .@]+/).filter(x=>x.length>2).map(fuzzKey))]; fuzzyCache.set(l,w); } return w; }
+function fuzzyHit(q, tw){ if (q.length<4) return false; const k=fuzzKey(q), max=k.length>=7?2:1;
+  return tw.some(t => editDist(k,t,max)<=max || (t.length>k.length && editDist(k,t.slice(0,k.length),max)<=max)); }
 function filtered(){
   const f = S.f, words = srchNorm(f.q).split(" ").filter(Boolean);
   const sort = (a,b)=> String(a.stateCode).localeCompare(String(b.stateCode)) || String(a.city).localeCompare(String(b.city)) || String(a.name).localeCompare(String(b.name));
-  if (words.length) { // search mode: every word must appear somewhere; filters paused
+  if (words.length) { // search mode: every word must appear somewhere (or nearly, in the name, city or contact); filters paused
     const nameFirst = l => words.every(w => srchNorm(l.name).includes(w)) ? 0 : 1;
-    return [...S.leads.values()].filter(l => { const h=leadHay(l); return words.every(w=>h.includes(w)); })
-      .sort((a,b)=> nameFirst(a)-nameFirst(b) || sort(a,b));
+    const exact = l => words.every(w=>leadHay(l).includes(w));
+    const close = l => { const tw = fuzzyWords(l); return words.every(w => leadHay(l).includes(w) || fuzzyHit(w, tw)); };
+    const scored = [...S.leads.values()].map(l => [l, exact(l) ? 0 : close(l) ? 1 : 2]).filter(x => x[1] < 2);
+    return scored.sort((a,b)=> a[1]-b[1] || nameFirst(a[0])-nameFirst(b[0]) || sort(a[0],b[0])).map(x=>x[0]);
   }
   return [...S.leads.values()].filter(l =>
     (f.kind==="all" || kindOf(l)===f.kind) &&
