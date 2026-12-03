@@ -956,7 +956,8 @@ function viewStates(){
 const RANK = {"Great fit":0,"Good fit":1,"Possible":2,"Needs confirmation":3,"All venues":99};
 const MINS = ["Great fit","Good fit","Possible","Needs confirmation","All venues"];
 S.tour = (()=>{ try { return {plan:null, ...JSON.parse(localStorage.getItem("tm-tour")||"{}"), plan:null}; } catch { return {plan:null}; } })();
-Object.entries({from:"Nashville, TN", to:"", radius:50, gigs:5, min:"Good fit", corridor:75, includePlayed:false, skip:[]}).forEach(([k,v]) => { if (S.tour[k]==null || S.tour[k]==="") S.tour[k] = v; });
+Object.entries({from:"Nashville, TN", to:"", radius:50, gigs:5, min:"All venues", corridor:75, includePlayed:true, skip:[]}).forEach(([k,v]) => { if (S.tour[k]==null || S.tour[k]==="") S.tour[k] = v; });
+if (!S.tour.showAllV1) { S.tour.min="All venues"; S.tour.includePlayed=true; S.tour.showAllV1=true; } // Dec 2026: show every venue by default; Tim decides
 if (!Array.isArray(S.tour.stops)) { S.tour.stops = S.tour.to ? [{q:S.tour.to, pt:S.tour.toPt||null, play:false}] : []; } if (S.tour.end==null) S.tour.end=""; delete S.tour.to; delete S.tour.toPt;
 const saveTour = () => { try { const {plan, ...rest} = S.tour; localStorage.setItem("tm-tour", JSON.stringify(rest)); } catch {} };
 const miles = (a,b) => { const R=3958.8, r=x=>x*Math.PI/180, dLat=r(b.lat-a.lat), dLng=r(b.lng-a.lng);
@@ -1019,7 +1020,7 @@ function alongRoute(pts, P){
 }
 function legOfS(cum, s){ let i=0; while (i<cum.length-2 && s>cum[i+1]) i++; return i; }
 function planTour(fixed={}){
-  const T=S.tour, pts=routePts(), maxRank=RANK[T.min]??1, n=Math.max(1,Math.min(20,+T.gigs||5)), corr=+T.corridor||75, rad=+T.radius||50;
+  const T=S.tour, pts=routePts(), maxRank=RANK[T.min]??99, n=Math.max(1,Math.min(20,+T.gigs||5)), corr=+T.corridor||75, rad=+T.radius||50;
   const stopPts=(T.stops||[]).map(x=>x.pt).filter(p=>p && !p.state); // city stops: a circle around each
   const stopStates=new Set((T.stops||[]).map(x=>x.pt?.state).filter(Boolean)); // state stops: the whole state
   const cum=[0]; for (let i=0;i<pts.length-1;i++) cum.push(cum[i]+miles(pts[i],pts[i+1])); const Ltot=cum[cum.length-1]||1;
@@ -2168,7 +2169,7 @@ document.addEventListener("click", e => {
   const tup = t.closest("[data-stop-up]"); if (tup) { readTourForm(); const i=+tup.dataset.stopUp, a=S.tour.stops; [a[i-1],a[i]]=[a[i],a[i-1]]; S.tour.plan=null; saveTour(); render(); return; }
   const tsk = t.closest("[data-tour-skip]"); if (tsk) { tourDrop(tsk.dataset.tourSkip, false); return; }
   const tplay = t.closest("[data-tour-played]"); if (tplay) { tourDrop(tplay.dataset.tourPlayed, true); return; }
-  if (t.closest("#tr-clear")) { const keepFrom=S.tour.from, keepFromPt=S.tour.fromPt; S.tour={plan:null, from:keepFrom||"Nashville, TN", fromPt:keepFromPt, stops:[], end:"", endPt:null, radius:50, gigs:5, min:"Good fit", corridor:75, includePlayed:false, skip:[]}; saveTour(); render(); return; }
+  if (t.closest("#tr-clear")) { const keepFrom=S.tour.from, keepFromPt=S.tour.fromPt; S.tour={plan:null, from:keepFrom||"Nashville, TN", fromPt:keepFromPt, stops:[], end:"", endPt:null, radius:50, gigs:5, min:"All venues", corridor:75, includePlayed:true, showAllV1:true, skip:[]}; saveTour(); render(); return; }
   const tfix = t.closest("[data-tour-fix]"); if (tfix) { $("#"+tfix.dataset.tourFix).value = tfix.dataset.place; $("#tour-form").requestSubmit(); return; }
   if (t.closest("#tr-unskip")) { e.preventDefault(); S.tour.skip = []; saveTour(); tourReplan(); return; }
   const ts = t.closest("[data-tour-swap]"); if (ts) { const i = +ts.dataset.tourSwap, id = ts.dataset.lead; const sl = S.tour.plan.slots[i]; const j = sl.alts.findIndex(a=>a.l.id===id); if (j>=0) { const alt = sl.alts.splice(j,1)[0]; if (sl.pick) sl.alts.unshift(sl.pick); sl.pick = alt; } render(); return; }
