@@ -313,6 +313,13 @@ details.grp > *:not(summary){margin-top:8px}
 .note{font-size:13px;color:var(--muted);background:var(--sunken);border-radius:6px;padding:8px 10px}
 .sendbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
+/* Drag a date to another day */
+.cal .ev[data-event]{cursor:grab;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.cal .ev.ev-dragging{opacity:.35}
+.ev-ghost{position:fixed;left:0;top:0;z-index:60;pointer-events:none;box-shadow:0 8px 20px rgb(0 0 0 / .35);transform-origin:0 0}
+body.cal-dragging,body.cal-dragging *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
+.cal .day.drop-target{background:var(--gig-soft);box-shadow:inset 0 0 0 2px var(--gig)}
+.toast-undo{margin-left:10px;font:inherit;font-weight:700;color:inherit;background:transparent;border:0;text-decoration:underline;cursor:pointer;padding:0}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:999px;font-size:14px;z-index:30;box-shadow:0 8px 20px rgb(0 0 0 / .2)}
 table.states{width:100%;border-collapse:collapse;font-size:14px;background:var(--surface)}
 table.states th,table.states td{padding:7px 12px;border-bottom:1px solid var(--line);text-align:left}
@@ -909,7 +916,7 @@ function viewCalendar(){
     const evs = (byDate[ds]||[]).sort((a,b)=>String(a.time||"").localeCompare(String(b.time||"")));
     cells.push(`<div class="day ${d.getMonth()!==m.getMonth()?"out":""} ${ds===t?"is-today":""}" data-day="${ds}"><div class="dayhead"><span class="dn">${d.getDate()}</span><button type="button" class="addday" data-day="${ds}" aria-label="Add a gig on ${ds}">+</button></div>
       ${evs.map(e => e.deadline ? `<button type="button" class="ev deadline k-festival" data-open="${esc(e.leadId)}">${esc(e.title)}</button>`
-        : `<button type="button" class="ev ${evClass(e)} ${calK(e)}" data-event="${esc(e.id)}" ${e._of?`title="Day ${e._part} of ${e._of}"`:""}>${e._of&&e._part>1?"↳ ":""}${e.time&&!(e._part>1)?esc(fmtTime(e.time))+" ":""}${esc(e.title||S.leads.get(e.leadId)?.name||"Date")}${e._of?` <span class="evday">${e._part}/${e._of}</span>`:""}</button>`).join("")}</div>`);
+        : `<button type="button" class="ev ${evClass(e)} ${calK(e)}" data-event="${esc(e.id)}" title="${e._of?`Day ${e._part} of ${e._of}. `:""}Click to open. Drag to another day to move it.">${e._of&&e._part>1?"↳ ":""}${e.time&&!(e._part>1)?esc(fmtTime(e.time))+" ":""}${esc(e.title||S.leads.get(e.leadId)?.name||"Date")}${e._of?` <span class="evday">${e._part}/${e._of}</span>`:""}</button>`).join("")}</div>`);
   }
   const upcoming = S.events.filter(e=>(e.endDate||e.date)>=t && e.status!=="Cancelled").sort((a,b)=>a.date.localeCompare(b.date)).slice(0,25);
   return `<div class="cal-head">
@@ -927,6 +934,81 @@ function viewCalendar(){
     </section>`;
 }
 const fmtTime = t => { const [h,mm] = t.split(":").map(Number); return `${((h+11)%12)+1}${mm?":"+String(mm).padStart(2,"0"):""}${h<12?"a":"p"}`; };
+
+/* Drag a gig or date to another day. Mouse: press and drag. Phone: press and hold, then drag. */
+const CD = {};
+function calDragReset(){
+  clearTimeout(CD.timer); CD.ghost?.remove(); CD.b?.classList.remove("ev-dragging");
+  document.querySelectorAll(".cal .day.drop-target").forEach(d => d.classList.remove("drop-target"));
+  document.body.classList.remove("cal-dragging");
+  for (const k of Object.keys(CD)) if (k!=="justAt") delete CD[k];
+}
+function calDragBegin(){
+  CD.on = true;
+  const r = CD.b.getBoundingClientRect(), g = CD.b.cloneNode(true);
+  g.removeAttribute("data-event"); g.removeAttribute("title"); g.classList.add("ev-ghost"); g.style.width = r.width+"px";
+  CD.dx = CD.x - r.left; CD.dy = CD.y - r.top;
+  document.body.appendChild(g); CD.ghost = g;
+  CD.b.classList.add("ev-dragging"); document.body.classList.add("cal-dragging");
+  if (CD.touch && navigator.vibrate) try { navigator.vibrate(12); } catch {}
+  calDragAt(CD.x, CD.y);
+}
+function calDragAt(x, y){
+  CD.ghost.style.transform = `translate(${x-CD.dx}px,${y-CD.dy}px)`;
+  const el = document.elementFromPoint(x, y), day = el && el.closest(".cal .day[data-day]");
+  const to = day ? day.dataset.day : null;
+  if (to === CD.over) return;
+  document.querySelectorAll(".cal .day.drop-target").forEach(d => d.classList.remove("drop-target"));
+  if (day && to !== CD.from) day.classList.add("drop-target");
+  CD.over = to;
+}
+document.addEventListener("pointerdown", e => {
+  if (S.view!=="calendar" || e.button>0 || CD.id) return;
+  const b = e.target.closest(".cal .ev[data-event]"); if (!b) return;
+  const from = b.closest(".day[data-day]")?.dataset.day; if (!from || !S.events.some(x=>x.id===b.dataset.event)) return;
+  Object.assign(CD, {id:b.dataset.event, b, from, x:e.clientX, y:e.clientY, touch:e.pointerType!=="mouse"});
+  if (CD.touch) CD.timer = setTimeout(() => { if (CD.id && !CD.on) calDragBegin(); }, 350);
+});
+document.addEventListener("pointermove", e => {
+  if (!CD.id) return;
+  if (!CD.on) {
+    if (Math.hypot(e.clientX-CD.x, e.clientY-CD.y) < (CD.touch?10:5)) return;
+    if (CD.touch) { calDragReset(); return; }   // finger moved before the hold finished: it's a scroll
+    calDragBegin();
+  }
+  e.preventDefault(); calDragAt(e.clientX, e.clientY);
+});
+document.addEventListener("touchmove", e => { if (CD.on) e.preventDefault(); }, {passive:false});
+document.addEventListener("contextmenu", e => { if (CD.id && CD.touch) e.preventDefault(); });
+document.addEventListener("pointerup", () => {
+  if (!CD.id) return;
+  if (!CD.on) { calDragReset(); return; }      // a plain click: let it open the gig as before
+  const {id, from, over} = CD; CD.justAt = Date.now(); calDragReset();
+  if (over && over !== from) moveEvent(id, Math.round((parseISO(over)-parseISO(from))/864e5));
+});
+document.addEventListener("pointercancel", () => { if (CD.id) calDragReset(); });
+document.addEventListener("keydown", e => { if (e.key==="Escape" && CD.on) { CD.justAt = Date.now(); calDragReset(); } }, true);
+// The click that ends a drag shouldn't also open the gig or the "add" form.
+document.addEventListener("click", e => { if (CD.justAt && Date.now()-CD.justAt < 400) { CD.justAt = 0; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+async function moveEvent(id, delta, isUndo){
+  const ev = S.events.find(x=>x.id===id); if (!ev || !delta) return;
+  const shift = ds => { const d = parseISO(ds); d.setDate(d.getDate()+delta); return iso(d); };
+  const before = {date:ev.date, endDate:ev.endDate||null};
+  const patch = {date:shift(ev.date), endDate: ev.endDate ? shift(ev.endDate) : null, updatedAt:new Date().toISOString()};
+  Object.assign(ev, patch); render();                  // show it in the new spot right away
+  const ok = await write(() => S.db.collection("events").doc(id).update(patch));
+  if (!ok) { Object.assign(ev, before); render(); return; }
+  const l = ev.leadId && S.leads.get(ev.leadId);
+  if (l && isGig(ev)) write(() => logActivity(l.id, "note", `Gig ${isUndo?"moved back":"moved"}: ${fmtRange({...ev, ...before})} → ${fmtRange(ev)}`));
+  const wd = parseISO(ev.date).toLocaleDateString(undefined,{weekday:"short"});
+  const name = ev.title || l?.name || "Date";
+  if (isUndo) { toast(`Moved back to ${wd}, ${fmtRange(ev)}`); return; }
+  S.lastMove = {id, delta};
+  const r = $("#toast-root");
+  r.innerHTML = `<div class="toast" role="status">${esc(name)} moved to ${esc(wd)}, ${esc(fmtRange(ev))}<button type="button" class="toast-undo" id="undo-move">Undo</button></div>`;
+  clearTimeout(toast.t); toast.t = setTimeout(() => r.innerHTML = "", 7000);
+}
 
 /* ---------- Templates ---------- */
 function viewTemplates(){
@@ -2156,6 +2238,7 @@ document.addEventListener("click", e => {
   const t = e.target;
   if (t.closest("[data-close]") || t.id==="scrim") { closeSheet(); return; }
   const copy = t.closest("[data-copy]"); if (copy) { copyText(copy.dataset.copy, copy); return; }
+  if (t.id==="undo-move") { const m = S.lastMove; S.lastMove = null; $("#toast-root").innerHTML = ""; if (m) moveEvent(m.id, -m.delta, true); return; }
   const evb = t.closest("[data-event]"); if (evb) { e.stopPropagation(); const ev = S.events.find(x=>x.id===evb.dataset.event); if (ev) openEventForm(ev); return; }
   const tt = t.closest("[data-tour-to]"); if (tt) { const l = S.leads.get(tt.dataset.tourTo); if (l) { S.tour.stops = [...(S.tour.stops||[]), {q:`${l.city||""}, ${l.stateCode||""}`, pt:{lat:l.lat, lng:l.lng, label:`${l.city||""}, ${STATE_NAMES[l.stateCode]||l.stateCode||""}`}, play:true}]; S.tour.plan = null; saveTour(); toast(`Added ${l.city||l.name} as a stop`); go("tour"); } return; }
   const ma = t.closest("[data-mine-add]"); if (ma) { e.preventDefault(); mineAdd(ma.dataset.mineAdd); return; }
